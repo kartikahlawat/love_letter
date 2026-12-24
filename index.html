@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>I wrote "I love you" 7,000 times…</title>
+    <meta name="description" content="An interactive typographic portrait crafted from 7,000+ instances of 'I love you' in 52 languages." />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23090708'/%3E%3Ctext x='50%25' y='54%25' font-size='34' text-anchor='middle' dominant-baseline='middle'%3E%F0%9F%A4%8D%3C/text%3E%3C/svg%3E" />
+
+    <!-- Fonts: Editorial Italic Serif + Crisp Monospace + Multilingual Scripts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;1,400;1,500;1,600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Noto+Naskh+Arabic:wght@500;600&family=Noto+Serif+Bengali:wght@500;600&family=Noto+Serif+Devanagari:wght@500;600&family=Noto+Serif+Gujarati:wght@500;600&family=Noto+Serif+Gurmukhi:wght@500;600&family=Noto+Serif+Hebrew:wght@500;600&family=Noto+Serif+JP:wght@500;600&family=Noto+Serif+KR:wght@500;600&family=Noto+Serif+Kannada:wght@500;600&family=Noto+Serif+Malayalam:wght@500;600&family=Noto+Serif+Oriya:wght@500;600&family=Noto+Serif+SC:wght@500;600&family=Noto+Serif+Tamil:wght@500;600&family=Noto+Serif+Telugu:wght@500;600&family=Noto+Serif+Thai:wght@500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <main class="app-shell" id="appShell">
+      <div class="reel-column">
+        <!-- Portrait Stage (WebGL2 GLSL + Crisp Vector Macro Overlay) -->
+        <section class="stage-frame" id="stageFrame" aria-label="Interactive multilingual typographic portrait">
+          <canvas id="glCanvas" class="stage-canvas"></canvas>
+          <canvas id="macroCanvas" class="stage-canvas macro-canvas"></canvas>
+
+          <!-- Delicate viewfinder corner brackets -->
+          <span class="bracket bracket-tl" aria-hidden="true"></span>
+          <span class="bracket bracket-tr" aria-hidden="true"></span>
+          <span class="bracket bracket-bl" aria-hidden="true"></span>
+          <span class="bracket bracket-br" aria-hidden="true"></span>
+
+          <!-- Top-left HUD -->
+          <div class="hud hud-tl">
+            <div class="hud-title">LOVE_LETTER.tsx</div>
+            <div class="hud-sub" id="hudStats">words 7,128 · langs 52</div>
+          </div>
+
+          <!-- Top-right HUD -->
+          <div class="hud hud-tr">
+            <div class="hud-time" id="hudTime">00:00</div>
+            <div class="hud-mode" id="hudMode">ZOOM OUT • gathering</div>
+            <div class="hud-zoom" id="hudZoom">zoom 40.4×</div>
+          </div>
+
+          <!-- Poetic italic serif overlay caption -->
+          <div class="stage-caption" id="stageCaption">every word, a different language…</div>
+
+          <!-- Floating language pill tooltip inside the spotlight -->
+          <div class="lang-tooltip" id="langTooltip" aria-hidden="true">
+            <span class="tooltip-lang" id="tooltipLang">HINDI</span>
+            <span class="tooltip-dot">·</span>
+            <span class="tooltip-text" id="tooltipText">मैं तुमसे प्यार करती हूँ</span>
+          </div>
+
+          <!-- Subtle loading overlay while typography atlas renders -->
+          <div class="loader" id="loader">
+            <div class="loader-ring"></div>
+            <div class="loader-label">weaving 7,000+ words…</div>
+          </div>
+
+          <!-- Interactive bottom timeline inside stage -->
+          <div class="timeline-wrap" id="timelineWrap" title="Click or drag to scrub timeline">
+            <div class="timeline-track">
+              <div class="timeline-fill" id="timelineFill"></div>
+            </div>
+            <div class="timeline-labels" id="timelineLabels">
+              <button data-jump="0" class="tl-label active">WORD</button>
+              <button data-jump="0.24" class="tl-label">PORTRAIT</button>
+              <button data-jump="0.39" class="tl-label">EYE</button>
+              <button data-jump="0.50" class="tl-label">LIPS</button>
+              <button data-jump="0.61" class="tl-label">RING</button>
+              <button data-jump="0.72" class="tl-label">HAIR</button>
+              <button data-jump="0.93" class="tl-label">WORD</button>
+            </div>
+          </div>
+
+          <!-- Subtle floating mini-controls (top center/bottom right, fade softly when idle) -->
+          <div class="stage-controls" id="stageControls">
+            <button id="btnPlayPause" class="ctrl-btn" title="Play / Pause tour (Space)" aria-label="Play or pause">
+              <svg id="iconPause" viewBox="0 0 24 24" width="14" height="14" fill="currentColor">
+                <rect x="6" y="5" width="4" height="14" rx="1" />
+                <rect x="14" y="5" width="4" height="14" rx="1" />
+              </svg>
+              <svg id="iconPlay" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" style="display:none">
+                <polygon points="7,5 19,12 7,19" />
+              </svg>
+            </button>
+            <button id="btnReplay" class="ctrl-btn" title="Replay from 40× zoom" aria-label="Replay">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="1 4 1 10 7 10" />
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+              </svg>
+            </button>
+            <button id="btnFullscreen" class="ctrl-btn" title="Toggle fullscreen portrait" aria-label="Toggle fullscreen">
+              <svg id="iconExpand" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 3 21 3 21 9" />
+                <polyline points="9 21 3 21 3 15" />
+                <line x1="21" y1="3" x2="14" y2="10" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+              <svg id="iconShrink" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+                <polyline points="4 14 10 14 10 20" />
+                <polyline points="20 10 14 10 14 4" />
+                <line x1="14" y1="10" x2="21" y2="3" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
