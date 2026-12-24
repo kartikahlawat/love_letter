@@ -314,75 +314,114 @@ export class LoveLetterEngine {
     const heroPhraseIdx = 0; // ENGLISH 'I love you'
     const heroW = widths[heroPhraseIdx];
     const heroXStart = (size - heroW) * 0.5;
-    const heroPad = 14 * scale;
+    const heroGap = 8 * scale;
 
     let phraseCursor = 0;
 
+    // Helper to stamp a single phrase and register it in the spatial grid
+    const placePhrase = (pIdx, x, y, r, stretchX, isHero = false) => {
+      const phrase = LOVE_PHRASES[pIdx];
+      const rawW = widths[pIdx];
+      const drawW = rawW * stretchX;
+      const tone = isHero ? 255 : Math.round(196 + rng() * 59);
+      const color = isHero
+        ? '#fff6dc'
+        : MACRO_COLORS[(r * 3 + Math.floor(rng() * MACRO_COLORS.length)) % MACRO_COLORS.length];
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(stretchX, 1.0);
+      ctx.font = fontStrings[pIdx].font;
+      ctx.fillStyle = `rgb(${tone},${tone},${tone})`;
+      ctx.fillText(phrase.text, 0, 0);
+      ctx.restore();
+
+      const rec = {
+        lang: phrase.lang,
+        text: phrase.text,
+        family: phrase.family,
+        dir: phrase.dir || 'ltr',
+        cx: (x + drawW * 0.5) / size,
+        cy: y / size,
+        w: drawW / size,
+        h: rowHeight / size,
+        stretchX,
+        fontScale: phrase.family === 'jp' || phrase.family === 'kr' || phrase.family === 'sc' ? 0.88 : 1.0,
+        color,
+        hero: isHero,
+        seed: rng(),
+      };
+      const idx = this.words.length;
+      this.words.push(rec);
+      this.insertIntoGrid(rec, idx);
+      return drawW;
+    };
+
+    // Short phrases used to pack any tiny remainder right beside the hero phrase with zero blank gap
+    const shortPool = LOVE_PHRASES
+      .map((p, i) => ({ i, w: widths[i] }))
+      .sort((a, b) => a.w - b.w)
+      .slice(0, 8)
+      .map((o) => o.i);
+
     for (let r = 0; r < numRows; r++) {
       const y = (r + 0.5) * rowHeight;
-      let x = -Math.floor(rng() * 140 * scale);
-      const isCenterRow = r === centerRow;
 
-      while (x < size) {
-        let pIdx;
-        // On the center row, place the exact centerpiece "I love you" at the midpoint
-        if (isCenterRow && x < heroXStart && x + heroPad > heroXStart - 160 * scale) {
-          // Fill gap cleanly right up to heroXStart with compact phrase if room
-          x = heroXStart;
-          pIdx = heroPhraseIdx;
-        } else {
-          // Mix phrases pseudo-randomly while guaranteeing all 52 appear frequently
-          pIdx = (phraseCursor + Math.floor(rng() * 13)) % LOVE_PHRASES.length;
+      if (r === centerRow) {
+        // 1. Place the centerpiece "I love you" dead-center
+        placePhrase(heroPhraseIdx, heroXStart, y, r, 1.0, true);
+
+        // 2. Pack the LEFT side seamlessly right up to heroXStart - heroGap
+        let xL = -Math.floor(rng() * 80 * scale);
+        const leftLimit = heroXStart - heroGap;
+        while (xL < leftLimit - 8 * scale) {
+          let pIdx = (phraseCursor + Math.floor(rng() * 13)) % LOVE_PHRASES.length;
           phraseCursor = (phraseCursor + 7) % LOVE_PHRASES.length;
+          let stretchX = 0.72 + rng() * 0.14;
+          let drawW = widths[pIdx] * stretchX;
+
+          if (xL + drawW > leftLimit) {
+            const avail = leftLimit - xL;
+            // Pick a shorter phrase that fits naturally right next to "I love you"
+            const fit = shortPool.find((idx) => widths[idx] * 0.76 <= avail);
+            if (fit !== undefined) {
+              pIdx = fit;
+              stretchX = Math.min(0.88, Math.max(0.70, avail / widths[pIdx]));
+              drawW = placePhrase(pIdx, xL, y, r, stretchX, false);
+              xL += drawW + (4.5 + rng() * 4.0) * scale;
+              continue;
+            }
+            // If even the shortest phrase is slightly wider, scale it gently to fill cleanly
+            if (avail > 22 * scale) {
+              pIdx = shortPool[Math.floor(rng() * 3)];
+              stretchX = Math.max(0.55, avail / widths[pIdx]);
+              placePhrase(pIdx, xL, y, r, stretchX, false);
+            }
+            break;
+          }
+
+          drawW = placePhrase(pIdx, xL, y, r, stretchX, false);
+          xL += drawW + (4.5 + rng() * 5.0) * scale;
         }
 
-        // Slight visual compactness across horizontal axis so 7,100+ real phrases pack tightly
-        const stretchX = isCenterRow && pIdx === heroPhraseIdx ? 1.0 : 0.72 + rng() * 0.14;
-        const rawW = widths[pIdx];
-        const drawW = rawW * stretchX;
-
-        if (isCenterRow && pIdx !== heroPhraseIdx && x + drawW > heroXStart - heroPad && x < heroXStart + heroW + heroPad) {
-          x = heroXStart + heroW + heroPad;
-          continue;
+        // 3. Pack the RIGHT side seamlessly from heroXStart + heroW + heroGap to canvas edge
+        let xR = heroXStart + heroW + heroGap;
+        while (xR < size) {
+          const pIdx = (phraseCursor + Math.floor(rng() * 13)) % LOVE_PHRASES.length;
+          phraseCursor = (phraseCursor + 7) % LOVE_PHRASES.length;
+          const stretchX = 0.72 + rng() * 0.14;
+          const drawW = placePhrase(pIdx, xR, y, r, stretchX, false);
+          xR += drawW + (4.5 + rng() * 5.0) * scale;
         }
+        continue;
+      }
 
-        const phrase = LOVE_PHRASES[pIdx];
-        const tone = isCenterRow && pIdx === heroPhraseIdx ? 255 : Math.round(196 + rng() * 59);
-        const color = MACRO_COLORS[(r * 3 + Math.floor(rng() * MACRO_COLORS.length)) % MACRO_COLORS.length];
-
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.scale(stretchX, 1.0);
-        ctx.font = fontStrings[pIdx].font;
-        ctx.fillStyle = `rgb(${tone},${tone},${tone})`;
-        ctx.fillText(phrase.text, 0, 0);
-        ctx.restore();
-
-        // Store normalized record for crisp macro vector zoom + instant O(1) tooltip lookups
-        const cx = (x + drawW * 0.5) / size;
-        const cy = y / size;
-        const nw = drawW / size;
-        const nh = rowHeight / size;
-
-        const record = {
-          lang: phrase.lang,
-          text: phrase.text,
-          family: phrase.family,
-          dir: phrase.dir || 'ltr',
-          cx,
-          cy,
-          w: nw,
-          h: nh,
-          stretchX,
-          fontScale: phrase.family === 'jp' || phrase.family === 'kr' || phrase.family === 'sc' ? 0.88 : 1.0,
-          color: isCenterRow && pIdx === heroPhraseIdx ? '#fff6dc' : color,
-          hero: isCenterRow && pIdx === heroPhraseIdx,
-          seed: rng(),
-        };
-        const idx = this.words.length;
-        this.words.push(record);
-        this.insertIntoGrid(record, idx);
-
+      let x = -Math.floor(rng() * 140 * scale);
+      while (x < size) {
+        const pIdx = (phraseCursor + Math.floor(rng() * 13)) % LOVE_PHRASES.length;
+        phraseCursor = (phraseCursor + 7) % LOVE_PHRASES.length;
+        const stretchX = 0.72 + rng() * 0.14;
+        const drawW = placePhrase(pIdx, x, y, r, stretchX, false);
         x += drawW + (4.5 + rng() * 5.0) * scale;
       }
     }
