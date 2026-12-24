@@ -29,6 +29,7 @@ out vec4 fragColor;
 
 uniform sampler2D uPhoto;
 uniform sampler2D uTextAtlas;
+uniform sampler2D uMacroColor;
 uniform vec2 uResolution;
 uniform vec2 uCamCenter;   // world center (0..1, y=0 top, y=1 bottom)
 uniform float uZoom;       // 1.0 = full portrait, 40.4 = macro single phrase
@@ -129,9 +130,22 @@ void main() {
                    + bloomCol
                    + shineCol;
 
-  // Faint colored tinting right on glowing macro text behind the vector overlay
-  vec3 macroHint = uSpotColor * textMain * 0.28 * (1.0 - uReveal);
-  vec3 col = mix(macroHint, portraitOut, uReveal);
+  // GPU-accelerated glowing pastel macro layer (replaces expensive Canvas2D shadowBlur!)
+  vec3 col;
+  if (uReveal < 0.995) {
+    vec3 pastel = texture(uMacroColor, clampedUv).rgb;
+    float glowR = 0.0022;
+    float textGlow = (
+      texture(uTextAtlas, clampedUv + vec2(glowR, 0.0)).r +
+      texture(uTextAtlas, clampedUv - vec2(glowR, 0.0)).r +
+      texture(uTextAtlas, clampedUv + vec2(0.0, glowR)).r +
+      texture(uTextAtlas, clampedUv - vec2(0.0, glowR)).r
+    ) * 0.25;
+    vec3 macroCol = pastel * (textMain * 1.15 + textGlow * 0.58);
+    col = mix(macroCol, portraitOut, uReveal);
+  } else {
+    col = portraitOut;
+  }
 
   // Delicate monochrome film grain
   float grain = (hash21(gl_FragCoord.xy + fract(uTime) * 113.0) - 0.5) * 0.032;
@@ -165,6 +179,8 @@ export class LoveLetterEngine {
     this.words = [];
     this.gridSize = 64;
     this.grid = Array.from({ length: this.gridSize * this.gridSize }, () => []);
+    this.seenStamp = null;
+    this.frameId = 0;
     this.atlasSize = Math.min(4096, this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) || 2048);
     this.langCount = LOVE_PHRASES.length;
     this.ready = false;
@@ -205,6 +221,7 @@ export class LoveLetterEngine {
     const names = [
       'uPhoto',
       'uTextAtlas',
+      'uMacroColor',
       'uResolution',
       'uCamCenter',
       'uZoom',
@@ -223,6 +240,7 @@ export class LoveLetterEngine {
 
     this.photoTex = gl.createTexture();
     this.atlasTex = gl.createTexture();
+    this.macroColorTex = gl.createTexture();
   }
 
   compileShader(type, source) {
@@ -318,6 +336,16 @@ export class LoveLetterEngine {
 
     let phraseCursor = 0;
 
+    // Pre-bake a compact 1024×1024 per-word pastel color map for zero-lag GPU macro rendering
+    const colorSize = 1024;
+    const colorScale = colorSize / size;
+    const colorCanvas = document.createElement('canvas');
+    colorCanvas.width = colorSize;
+    colorCanvas.height = colorSize;
+    const cctx = colorCanvas.getContext('2d');
+    cctx.fillStyle = '#000000';
+    cctx.fillRect(0, 0, colorSize, colorSize);
+
     // Helper to stamp a single phrase and register it in the spatial grid
     const placePhrase = (pIdx, x, y, r, stretchX, isHero = false) => {
       const phrase = LOVE_PHRASES[pIdx];
@@ -335,6 +363,15 @@ export class LoveLetterEngine {
       ctx.fillStyle = `rgb(${tone},${tone},${tone})`;
       ctx.fillText(phrase.text, 0, 0);
       ctx.restore();
+
+      // Paint matching pastel swatch block into compact color map
+      cctx.fillStyle = color;
+      cctx.fillRect(
+        x * colorScale,
+        (y - rowHeight * 0.52) * colorScale,
+        Math.max(1, (drawW + 2 * scale) * colorScale),
+        Math.max(1, (rowHeight * 1.04) * colorScale)
+      );
 
       const rec = {
         lang: phrase.lang,
@@ -429,7 +466,8 @@ export class LoveLetterEngine {
     // Store hero exact coordinates so camera always locks dead-center on "I love you"
     this.heroCoord = { x: 0.5, y: heroY / size };
 
-    // Upload crisp typography atlas to GPU
+    // Upload crisp typography atlas + compact pastel color map to GPU
+    this.seenStamp = new Int32Array(this.words.length);
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
@@ -439,6 +477,14 @@ export class LoveLetterEngine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.generateMipmap(gl.TEXTURE_2D);
+
+    gl.bindTexture(gl.TEXTURE_2D, this.macroColorTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, colorCanvas);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   }
 
   insertIntoGrid(rec, idx) {
@@ -553,6 +599,10 @@ export class LoveLetterEngine {
     gl.bindTexture(gl.TEXTURE_2D, this.atlasTex);
     gl.uniform1i(this.u.uTextAtlas, 1);
 
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.macroColorTex);
+    gl.uniform1i(this.u.uMacroColor, 2);
+
     gl.uniform2f(this.u.uResolution, this.glCanvas.width, this.glCanvas.height);
     gl.uniform2f(this.u.uCamCenter, camX, camY);
     gl.uniform1f(this.u.uZoom, zoom);
@@ -566,13 +616,13 @@ export class LoveLetterEngine {
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    // 2. Crisp Dynamic Vector Macro Overlay + Floating Words + Reticle
+    // 2. Crisp Dynamic Vector Macro Overlay ONLY when deeply zoomed (zoom > 8.5× → ~15-45 words max)
+    // Below 8.5×, the GPU fragment shader renders the entire 8,649-word pastel tapestry at 60-120fps!
     const ctx = this.macroCtx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // Smooth cross-fade for razor-sharp glowing multilingual vector words at macro zoom (> 2.2×)
-    const macroAlpha = Math.max(0, Math.min(1, (zoom - 2.3) / 4.8));
+    const macroAlpha = Math.max(0, Math.min(1, (zoom - 8.5) / 5.5));
     if (macroAlpha > 0.01) {
       this.renderMacroWords(ctx, camX, camY, zoom, macroAlpha, time);
     }
@@ -599,8 +649,8 @@ export class LoveLetterEngine {
   renderMacroWords(ctx, camX, camY, zoom, alpha, time) {
     const tl = this.screenToWorld(0, 0, camX, camY, zoom);
     const br = this.screenToWorld(this.width, this.height, camX, camY, zoom);
-    const padX = 0.08;
-    const padY = 0.025;
+    const padX = 0.035;
+    const padY = 0.015;
 
     const g = this.gridSize;
     const minGX = Math.max(0, Math.floor((tl.x - padX) * g));
@@ -608,61 +658,58 @@ export class LoveLetterEngine {
     const minGY = Math.max(0, Math.floor((tl.y - padY) * g));
     const maxGY = Math.min(g - 1, Math.floor((br.y + padY) * g));
 
-    const seen = new Set();
+    const stamp = ++this.frameId;
+    const seenStamp = this.seenStamp;
     const minDim = Math.min(this.width, this.height);
+    // Quantize font size to 0.5px increments so browser reuses cached glyph bitmaps
     const basePx = (18.8 / 4096) * minDim * zoom;
 
-    ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Darken gently behind macro text when zoomed way in for pure neon-on-black contrast
-    const veil = Math.max(0, Math.min(0.86, (zoom - 3.2) / 9.0));
-    if (veil > 0.01) {
-      ctx.fillStyle = `rgba(3, 2, 4, ${veil.toFixed(3)})`;
+    // Darken gently behind vector text; GPU shader keeps drawing underneath at zero cost
+    if (alpha > 0.02) {
+      ctx.fillStyle = `rgba(3, 2, 4, ${(alpha * 0.88).toFixed(3)})`;
       ctx.fillRect(0, 0, this.width, this.height);
     }
 
-    const doGlow = zoom > 5.0;
-
+    // Zero CPU shadowBlur — use ultra-fast translucent soft offset layer for crisp neon halo!
     for (let gy = minGY; gy <= maxGY; gy++) {
       for (let gx = minGX; gx <= maxGX; gx++) {
         const bucket = this.grid[gy * g + gx];
         for (let i = 0; i < bucket.length; i++) {
           const idx = bucket[i];
-          if (seen.has(idx)) continue;
-          seen.add(idx);
+          if (seenStamp[idx] === stamp) continue;
+          seenStamp[idx] = stamp;
 
           const rec = this.words[idx];
           const p = this.worldToScreen(rec.cx, rec.cy, camX, camY, zoom);
           if (p.x < -220 || p.x > this.width + 220 || p.y < -80 || p.y > this.height + 80) continue;
 
-          const fPx = basePx * rec.fontScale * (rec.hero ? 1.18 : 1.0);
-          if (fPx < 5.5) continue;
+          const fPx = Math.round(basePx * rec.fontScale * (rec.hero ? 1.18 : 1.0) * 2) * 0.5;
+          if (fPx < 6) continue;
 
           const fam = FONT_BY_FAMILY[rec.family] || FONT_BY_FAMILY.latin;
           const weight = rec.hero ? '600' : rec.family === 'latin' ? '600' : '500';
-          ctx.font = `${weight} ${fPx.toFixed(1)}px ${fam}`;
+          ctx.font = `${weight} ${fPx}px ${fam}`;
 
-          const pulse = 0.88 + 0.12 * Math.sin(time * 1.8 + rec.seed * 6.283);
-          const wAlpha = alpha * (rec.hero ? 1.0 : pulse * 0.94);
+          const pulse = 0.90 + 0.10 * Math.sin(time * 1.8 + rec.seed * 6.283);
+          const wAlpha = Math.min(1, alpha * (rec.hero ? 1.0 : pulse * 0.95));
+          const sx = rec.hero ? 1.0 : rec.stretchX * 0.94;
 
-          ctx.save();
-          ctx.translate(p.x, p.y);
-          ctx.scale(rec.hero ? 1.0 : rec.stretchX * 0.94, 1.0);
-          ctx.globalAlpha = Math.min(1, wAlpha);
+          ctx.setTransform(this.dpr * sx, 0, 0, this.dpr, p.x * this.dpr, p.y * this.dpr);
+          // Cheap crisp outer halo (0 Gaussian blur!)
           ctx.fillStyle = rec.color;
-          if (doGlow) {
-            ctx.shadowColor = rec.color;
-            ctx.shadowBlur = rec.hero ? 18 : 11;
-          }
+          ctx.globalAlpha = wAlpha * 0.22;
           ctx.fillText(rec.text, 0, 0);
-          ctx.restore();
+          ctx.globalAlpha = wAlpha;
+          ctx.fillText(rec.text, 0, 0);
         }
       }
     }
 
-    ctx.restore();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.globalAlpha = 1;
   }
 
   renderSpotlightFloaters(
@@ -686,25 +733,25 @@ export class LoveLetterEngine {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    // Magnified lifted echo of the hovered phrase right inside the spotlight halo
+    // Magnified lifted echo of the hovered phrase right inside the spotlight halo (zero shadowBlur!)
     if (hoveredWord) {
       const fam = FONT_BY_FAMILY[hoveredWord.family] || FONT_BY_FAMILY.latin;
       const liftY = Math.sin(time * 2.2) * 2.5 - 2;
-      ctx.save();
-      ctx.globalAlpha = Math.min(1, spotActive * 0.85);
-      ctx.font = `600 ${Math.min(20, 11.5 + zoom * 2.2).toFixed(1)}px ${fam}`;
+      const px = Math.round(Math.min(20, 11.5 + zoom * 2.2));
+      ctx.font = `600 ${px}px ${fam}`;
+      ctx.globalAlpha = Math.min(1, spotActive * 0.34);
+      ctx.fillStyle = `rgb(${rgb})`;
+      ctx.fillText(hoveredWord.text, sp.x, sp.y + liftY + 0.8);
+      ctx.globalAlpha = Math.min(1, spotActive * 0.9);
       ctx.fillStyle = '#fff9f2';
-      ctx.shadowColor = `rgba(${rgb}, 0.95)`;
-      ctx.shadowBlur = 14 + spotShine * 12;
       ctx.fillText(hoveredWord.text, sp.x, sp.y + liftY);
-      ctx.restore();
     }
 
-    // 4 delicate floating ethereal phrases drifting upward around the cursor spotlight
+    // 4 delicate floating ethereal phrases drifting upward around the cursor spotlight (zero shadowBlur!)
     const driftBase = Math.floor(time * 0.45);
     for (let i = 0; i < 4; i++) {
-      const phase = ((time * 0.45 + i * 0.25) % 1);
-      const fade = Math.sin(phase * Math.PI) * spotActive * 0.46;
+      const phase = (time * 0.45 + i * 0.25) % 1;
+      const fade = Math.sin(phase * Math.PI) * spotActive * 0.48;
       const idx = Math.abs((driftBase + i * 17) * 19 + i * 7) % LOVE_PHRASES.length;
       const phrase = LOVE_PHRASES[idx];
       const fam = FONT_BY_FAMILY[phrase.family] || FONT_BY_FAMILY.latin;
@@ -712,36 +759,36 @@ export class LoveLetterEngine {
       const ox = Math.cos(ang) * (24 + phase * 34);
       const oy = Math.sin(ang) * 12 - phase * 42;
 
-      ctx.save();
       ctx.globalAlpha = fade;
       ctx.font = `500 9.5px ${fam}`;
       ctx.fillStyle = i % 2 === 0 ? '#ffe9f0' : '#ffe6bc';
-      ctx.shadowColor = `rgba(${rgb}, 0.7)`;
-      ctx.shadowBlur = 8;
       ctx.fillText(phrase.text, sp.x + ox, sp.y + oy);
-      ctx.restore();
     }
 
-    // Subtle delicate rose-gold cursor reticle + crisp pointer dot (auto-tour feel)
+    // Subtle delicate rose-gold cursor reticle + soft concentric dot (zero shadowBlur!)
     if (showReticle) {
       const ringR = 14 + spotShine * 8 + Math.sin(time * 3.0) * 1.5;
-      ctx.save();
-      ctx.globalAlpha = Math.min(0.75, spotActive * 0.72);
+      ctx.globalAlpha = Math.min(0.72, spotActive * 0.68);
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, ringR, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(${rgb}, 0.65)`;
+      ctx.strokeStyle = `rgba(${rgb}, 0.68)`;
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // Tiny crisp center cursor arrowhead dot
+      ctx.globalAlpha = Math.min(0.35, spotActive * 0.35);
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, 7, 0, Math.PI * 2);
+      ctx.fillStyle = `rgb(${rgb})`;
+      ctx.fill();
+
+      ctx.globalAlpha = Math.min(0.95, spotActive * 0.95);
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, 2.4, 0, Math.PI * 2);
       ctx.fillStyle = '#fff9f5';
-      ctx.shadowColor = `rgba(${rgb}, 0.9)`;
-      ctx.shadowBlur = 10;
       ctx.fill();
-      ctx.restore();
     }
+
+    ctx.globalAlpha = 1;
 
     ctx.restore();
   }
